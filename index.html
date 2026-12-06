@@ -70,6 +70,12 @@ textarea{min-height:140px;margin-top:8px;resize:vertical;line-height:1.5}
 .opts label{display:grid;gap:5px;font-weight:600;font-size:14px}
 .opts label:nth-child(1){width:150px}.opts label:nth-child(2){flex:1;min-width:180px}
 .opts .btn-main{font-size:17px;padding:10px 26px;min-height:50px}
+.btn-dict{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:10px 18px}
+.btn-dict svg{width:20px;height:20px}
+.btn-dict.on{background:var(--hotBg);border-color:var(--hot);color:var(--hot)}
+.btn-dict.on::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--hot);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.2}}
+#dictLive{margin-top:8px;color:var(--soft);font-style:italic}
 #status{min-height:24px;font-weight:600}
 #status.err{color:var(--red)}
 .prog{height:6px;border-radius:9px;overflow:hidden;background:var(--line)}
@@ -223,12 +229,13 @@ footer{color:var(--soft);font-size:13px;text-align:center;padding:10px 16px 30px
         <div class="row">
           <label class="btn btn-main"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="4"/></svg>Prendre une photo<input class="sr" type="file" accept="image/*" capture="environment" id="cam"></label>
           <label class="btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5"/></svg>Choisir des fichiers<input class="sr" type="file" accept="image/*,application/pdf,.txt,.md" multiple id="files"></label>
+          <button type="button" class="btn-dict" id="dict"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Dicter mon cours</span></button>
         </div>
-        <small>Jusqu'à 8 pages. Pour une bonne lecture : photo bien droite, bien éclairée, texte imprimé (l'écriture à la main est souvent mal lue). Tu peux aussi glisser-déposer ici.</small>
+        <small>Jusqu'à 8 pages. Pour une bonne lecture : photo bien droite, bien éclairée, texte imprimé. Pour des notes écrites à la main, utilise plutôt « Dicter mon cours » : tu lis ta leçon à voix haute, c'est déjà réviser.</small>
         <div class="thumbs" id="thumbs"></div>
       </div>
     </div>
-    <details class="paste" id="pasteBox"><summary>Le texte de ton cours : vérifie-le et corrige les erreurs de lecture</summary><textarea id="txt" placeholder="Le texte lu sur tes photos apparaît ici. Tu peux aussi coller directement le texte de ta leçon."></textarea></details>
+    <details class="paste" id="pasteBox"><summary>Le texte de ton cours : vérifie-le et corrige les erreurs de lecture</summary><textarea id="txt" placeholder="Le texte lu sur tes photos ou dicté apparaît ici. Tu peux aussi coller directement le texte de ta leçon."></textarea><div id="dictLive" hidden></div></details>
     <div class="opts">
       <label>Ta classe<select id="classe"><option>6e</option><option>5e</option><option>4e</option><option>3e</option><option>2de</option><option>1re</option><option>Tle</option></select></label>
       <label>Matière (facultatif)<input id="mat" placeholder="ex. SVT, histoire, maths…"></label>
@@ -394,8 +401,31 @@ const drop=$('#drop');['dragenter','dragover'].forEach(t=>drop.addEventListener(
 ['dragleave','drop'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.remove('over')}));
 drop.addEventListener('drop',e=>addFiles([...e.dataTransfer.files]));
 
+/* ---------- Dictée : capacité Claude (aperçu) ou reconnaissance vocale du navigateur ---------- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const TIP='Commence par le titre, puis dis « à la ligne ». Ensuite parle normalement : chaque pause termine une phrase.';
+let dictCap=null,rec=null,dictOn=false;
+if(window.claude&&window.claude.use){window.claude.use('dictation').then(d=>{dictCap=d;if(d){d.onPartial(({text})=>live(text));d.onFinal(({text})=>addSpoken(text));d.onState(({state})=>{if(state==='idle')setDict(false)})}}).catch(()=>{})}
+function live(t){const l=$('#dictLive');l.hidden=!t;l.textContent=t||''}
+function addSpoken(t){t=String(t||'').trim();if(!t)return;
+ t=t.replace(/\s*(point à la ligne|nouveau paragraphe)\s*/gi,'.\n').replace(/\s*(à la ligne|nouvelle ligne)\s*/gi,'\n').replace(/\s+virgule\b/gi,',').replace(/\s+deux points\b/gi,' :').replace(/\s+point d'interrogation\b/gi,' ?');
+ const ta=$('#txt'),first=!ta.value.trim(),ls=t.split('\n').map(s=>s.trim()).filter(Boolean);
+ t=ls.map((s,i)=>{s=s.charAt(0).toUpperCase()+s.slice(1);if(first&&i===0&&ls.length>1&&s.split(/\s+/).length<=8)return s.replace(/[.,;]$/,'');return /[.!?:]$/.test(s)?s:s.replace(/[,;]$/,'')+'.'}).join('\n');
+ ta.value=(ta.value&&!/\s$/.test(ta.value)?ta.value+' ':ta.value)+t;ta.scrollTop=ta.scrollHeight;live('')}
+function setDict(on){dictOn=on;const b=$('#dict');b.classList.toggle('on',on);b.querySelector('span').textContent=on?'Arrêter la dictée':'Dicter mon cours';if(!on)live('')}
+function stopDict(){if(!dictOn)return;dictOn=false;if(dictCap)dictCap.stop().catch(()=>{});if(rec){try{rec.stop()}catch(e){}}setDict(false)}
+$('#dict').onclick=()=>{$('#pasteBox').open=true;
+ if(dictOn){stopDict();status($('#txt').value.trim()?'Dictée terminée : relis le texte, puis crée ta fiche.':'');return}
+ if(dictCap){dictCap.start().catch(e=>{setDict(false);status(e&&e.code==='not_granted'?'Micro refusé : tu peux écrire ou coller ton cours.':'La dictée n\'a pas pu démarrer.','err')});setDict(true);status(TIP);return}
+ if(!SR){status('Ce navigateur ne propose pas la dictée : utilise le micro de ton clavier dans la zone de texte.','err');return}
+ rec=new SR();rec.lang='fr-FR';rec.interimResults=true;rec.continuous=!/Android/i.test(navigator.userAgent);
+ rec.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)addSpoken(r[0].transcript);else interim+=r[0].transcript}live(interim)};
+ rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){stopDict();status('Autorise le micro pour dicter, ou écris ton cours.','err')}else if(e.error==='network'){stopDict();status('La dictée a besoin d\'une connexion Internet.','err')}};
+ rec.onend=()=>{if(dictOn)setTimeout(()=>{if(dictOn){try{rec.start()}catch(e){setDict(false)}}},250)};
+ try{rec.start();setDict(true);status(TIP)}catch(e){status('La dictée n\'a pas pu démarrer.','err')}};
+
 /* ---------- Création de la fiche par le moteur local ---------- */
-$('#gen').onclick=()=>{if(busy)return;const texte=$('#txt').value.trim();
+$('#gen').onclick=()=>{if(busy)return;stopDict();const texte=$('#txt').value.trim();
  if(texte.replace(/\s+/g,' ').length<80){$('#pasteBox').open=true;return status('Ajoute une photo, un PDF ou colle le texte du cours (quelques phrases au moins).','err')}
  try{const conf=ocrConf.length?ocrConf.reduce((a,b)=>a+b,0)/ocrConf.length:0;
   const f=window.RevEngine.build(texte,{matiere:$('#mat').value.trim(),ocrConf:conf});
